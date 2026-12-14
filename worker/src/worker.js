@@ -656,6 +656,43 @@ export default {
         });
       }
 
+      // Internal authenticated Telegram setup (registers webhook + Open menu button)
+      if (request.method === "POST" && url.pathname === "/internal/setup-telegram") {
+        if (!(await authorizeInternal(request, env))) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        const webhookUrl = origin.replace(/\/+$/, "") + "/webhook";
+        const appUrl = getAppUrl(origin);
+        const webhookBody = {
+          url: webhookUrl,
+          allowed_updates: ["message", "callback_query"],
+        };
+        if (env.WEBHOOK_SECRET_TOKEN) {
+          webhookBody.secret_token = env.WEBHOOK_SECRET_TOKEN;
+        }
+        const [me, setWh, setMenu] = await Promise.all([
+          tg(env.TELEGRAM_BOT_TOKEN, "getMe", {}),
+          tg(env.TELEGRAM_BOT_TOKEN, "setWebhook", webhookBody),
+          tg(env.TELEGRAM_BOT_TOKEN, "setChatMenuButton", {
+            menu_button: { type: "web_app", text: "Open", web_app: { url: appUrl } },
+          }),
+        ]);
+        const whInfo = await tg(env.TELEGRAM_BOT_TOKEN, "getWebhookInfo", {});
+        return Response.json({
+          ok: Boolean(setWh?.ok),
+          bot: me?.result ? { id: me.result.id, username: me.result.username, first_name: me.result.first_name } : me,
+          setWebhook: setWh,
+          setChatMenuButton: setMenu,
+          webhookInfo: whInfo?.result
+            ? {
+                url: whInfo.result.url,
+                pending_update_count: whInfo.result.pending_update_count,
+                last_error_message: whInfo.result.last_error_message || null,
+              }
+            : whInfo,
+        });
+      }
+
       // Internal authenticated file download relay for Renderer service
       if (request.method === "GET" && url.pathname.startsWith("/internal/file/")) {
         if (!(await authorizeInternal(request, env))) {

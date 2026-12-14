@@ -1,7 +1,9 @@
 import asyncio
 import io
 import math
+import os
 import re
+import shutil
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +13,20 @@ HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 VIDEO_SIZE = 384
 SUPERSAMPLE = 2
 CANVAS_SIZE = VIDEO_SIZE * SUPERSAMPLE  # 768x768 for smooth anti-aliasing
+
+
+def _find_binary(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            winget_dir = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+            if winget_dir.exists():
+                for candidate in winget_dir.glob(f"**/{name}.exe"):
+                    return str(candidate)
+    return name
 
 
 def parse_hex_color(hex_str: Optional[str], default: tuple[int, int, int] = (20, 20, 24)) -> tuple[int, int, int]:
@@ -204,7 +220,7 @@ def build_disc_and_overlay(
 
 async def get_audio_duration(audio_path: Path) -> float:
     cmd = [
-        "ffprobe",
+        _find_binary("ffprobe"),
         "-v", "error",
         "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1",
@@ -245,7 +261,7 @@ async def render_video_note_segment(
     )
 
     cmd = [
-        "ffmpeg",
+        _find_binary("ffmpeg"),
         "-y",
         "-loop", "1", "-framerate", "30", "-t", f"{dur:.3f}", "-i", str(disc_path),
         "-loop", "1", "-framerate", "30", "-t", f"{dur:.3f}", "-i", str(overlay_path),
