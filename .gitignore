@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Node / Wrangler
+node_modules/
+.wrangler/
+.dev.vars
+
+# Environment & temp
+.env
+.env.*
+!.env.example
+temp/
+*.mp4
+*.ogg
+*.mp3
+*.webp
+*.png
+*.jpg

@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vinyl-note-bot-worker",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "persist": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "persist": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "USER_STATE",
+      "id": "bbc71da6008d418ba64d3b902d5ab5c7"
+    }
+  ],
+  "vars": {
+    "RENDER_SERVICE_URL": "https://vinyl-note-renderer.fly.dev"
+  }
+}
