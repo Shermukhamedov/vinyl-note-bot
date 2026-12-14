@@ -584,12 +584,13 @@ export default {
       }
 
       // Telegram Mini App UI ("Open")
-      if (request.method === "GET" && (url.pathname === "/app" || url.pathname === "/")) {
-        return new Response(MINIAPP_HTML, {
+      if ((request.method === "GET" || request.method === "HEAD") && (url.pathname === "/app" || url.pathname === "/")) {
+        return new Response(request.method === "HEAD" ? null : MINIAPP_HTML, {
           status: 200,
           headers: {
             "content-type": "text/html; charset=utf-8",
             "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
           },
         });
       }
