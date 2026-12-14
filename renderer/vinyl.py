@@ -271,6 +271,7 @@ async def render_video_note_segment(
         "-map", "2:a:0",
         "-c:v", "libx264",
         "-preset", "veryfast",
+        "-threads", "2",
         "-crf", "24",
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
