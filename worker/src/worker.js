@@ -242,14 +242,15 @@ async function verifyTelegramInitData(initData, botToken) {
 }
 
 async function ensureChatMenuButton(token, chatId, origin) {
-  await tg(token, "setChatMenuButton", {
-    chat_id: chatId,
-    menu_button: {
-      type: "web_app",
-      text: "Open",
-      web_app: { url: getAppUrl(origin) },
-    },
-  }).catch(() => {});
+  const menuButton = {
+    type: "web_app",
+    text: "Open",
+    web_app: { url: getAppUrl(origin) },
+  };
+  await Promise.all([
+    tg(token, "setChatMenuButton", { chat_id: chatId, menu_button: menuButton }).catch(() => {}),
+    tg(token, "setChatMenuButton", { menu_button: menuButton }).catch(() => {}),
+  ]);
 }
 
 async function handleUpdate(update, env, ctx, origin) {
