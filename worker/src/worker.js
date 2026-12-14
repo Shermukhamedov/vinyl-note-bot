@@ -773,4 +773,18 @@ export default {
       return Response.json({ ok: false, error: "Internal server error" }, { status: 500 });
     }
   },
+
+  async scheduled(event, env, ctx) {
+    if (!env.RENDER_SERVICE_URL) return;
+    const renderUrl = env.RENDER_SERVICE_URL.replace(/\/+$/, "");
+    ctx.waitUntil(
+      fetch(renderUrl + "/health", { method: "GET" })
+        .then((res) => {
+          console.log(JSON.stringify({ event: "renderer_keepalive", status: res.status }));
+        })
+        .catch((err) => {
+          console.error(JSON.stringify({ event: "renderer_keepalive_failed", error: String(err) }));
+        })
+    );
+  },
 };

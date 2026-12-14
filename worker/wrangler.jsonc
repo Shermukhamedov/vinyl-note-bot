@@ -25,7 +25,10 @@
       "id": "bbc71da6008d418ba64d3b902d5ab5c7"
     }
   ],
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  },
   "vars": {
-    "RENDER_SERVICE_URL": "https://vinyl-note-renderer.fly.dev"
+    "RENDER_SERVICE_URL": "https://vinyl-note-renderer.onrender.com"
   }
 }
