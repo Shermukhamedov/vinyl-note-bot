@@ -12,7 +12,13 @@ import httpx
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from vinyl import VIDEO_SIZE, build_disc_and_overlay, get_audio_duration, render_video_note_segment
+from vinyl import (
+    VIDEO_SIZE,
+    build_disc_and_overlay,
+    get_audio_info,
+    mux_video_note_segment,
+    render_spin_loop,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -175,98 +181,135 @@ async def process_render_job(job: RenderJobPayload) -> None:
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=20.0)) as client:
-            # 1. Download audio (and optional cover photo / static sticker)
-            audio_bytes = await download_telegram_file(client, job.audioFileId, job.workerBaseUrl)
-            ext = Path(job.audioFileName).suffix.lower() or ".mp3"
-            audio_path = work_dir / f"input{ext}"
-            audio_path.write_bytes(audio_bytes)
+            stop_heartbeat = asyncio.Event()
 
-            cover_bytes: Optional[bytes] = None
-            if job.photoFileId:
-                try:
-                    cover_bytes = await download_telegram_file(
-                        client, job.photoFileId, job.workerBaseUrl
+            async def chat_action_heartbeat() -> None:
+                while not stop_heartbeat.is_set():
+                    try:
+                        await call_telegram_json(
+                            client,
+                            "sendChatAction",
+                            {"chat_id": job.chatId, "action": "record_video_note"},
+                            job.workerBaseUrl,
+                        )
+                    except Exception:
+                        pass
+                    try:
+                        await asyncio.wait_for(stop_heartbeat.wait(), timeout=4.5)
+                    except asyncio.TimeoutError:
+                        pass
+
+            heartbeat_task = asyncio.create_task(chat_action_heartbeat())
+            try:
+                # 1. Download audio and optional cover photo/sticker in parallel
+                async def _fetch_cover() -> Optional[bytes]:
+                    if not job.photoFileId:
+                        return None
+                    try:
+                        return await download_telegram_file(
+                            client, job.photoFileId, job.workerBaseUrl
+                        )
+                    except Exception as cover_err:
+                        logger.warning("Could not download cover %s: %s", job.photoFileId, cover_err)
+                        return None
+
+                audio_bytes, cover_bytes = await asyncio.gather(
+                    download_telegram_file(client, job.audioFileId, job.workerBaseUrl),
+                    _fetch_cover(),
+                )
+                ext = Path(job.audioFileName).suffix.lower() or ".mp3"
+                audio_path = work_dir / f"input{ext}"
+                audio_path.write_bytes(audio_bytes)
+
+                # 2. Build vinyl disc + overlay images in worker thread AND probe audio info in parallel
+                prefs = job.preferences
+                label_scale = (
+                    prefs.labelScale
+                    if prefs.labelScale is not None
+                    else (100 if prefs.style == "full_disc" else 38)
+                )
+                disc_path = work_dir / "disc.png"
+                overlay_path = work_dir / "overlay.png"
+
+                _, (total_dur, audio_codec) = await asyncio.gather(
+                    asyncio.to_thread(
+                        build_disc_and_overlay,
+                        disc_path,
+                        overlay_path,
+                        label_scale=label_scale,
+                        disc_color=prefs.discColor,
+                        tonearm=prefs.tonearm,
+                        cover_bytes=cover_bytes,
+                        photo_kind=job.photoKind,
+                    ),
+                    get_audio_info(audio_path),
+                )
+
+                # 3. Determine segments (Trim 60s vs Split into 60s parts)
+                if total_dur <= 0 and job.audioDurationHintSec:
+                    total_dur = float(job.audioDurationHintSec)
+                if total_dur <= 0:
+                    total_dur = 15.0
+
+                if prefs.longAudioMode == "split" and total_dur > 60.0:
+                    part_count = min(MAX_SPLIT_PARTS, math.ceil(total_dur / 60.0))
+                    segments = [
+                        (i * 60.0, min(60.0, total_dur - i * 60.0))
+                        for i in range(part_count)
+                        if total_dur - i * 60.0 >= 0.8
+                    ]
+                else:
+                    segments = [(0.0, min(60.0, total_dur))]
+
+                # 4. Render ONE single 360-degree spin loop and reuse it across all segments
+                loop_path = work_dir / "spin_loop.mp4"
+                await render_spin_loop(disc_path, overlay_path, loop_path, rpm=prefs.rpm)
+
+                # 5. Fast stream-copy mux + upload for each Video Note segment
+                for idx, (start_sec, seg_dur) in enumerate(segments):
+                    out_mp4 = work_dir / f"part_{idx + 1}.mp4"
+                    await mux_video_note_segment(
+                        loop_path,
+                        audio_path,
+                        out_mp4,
+                        start_sec=start_sec,
+                        duration_sec=seg_dur,
+                        audio_codec=audio_codec,
                     )
-                except Exception as cover_err:
-                    logger.warning("Could not download cover %s: %s", job.photoFileId, cover_err)
+                    await call_telegram_json(
+                        client,
+                        "sendChatAction",
+                        {"chat_id": job.chatId, "action": "upload_video_note"},
+                        job.workerBaseUrl,
+                    )
+                    res = await send_video_note(
+                        client,
+                        job.chatId,
+                        out_mp4,
+                        int(round(seg_dur)),
+                        job.replyToMessageId if idx == 0 else None,
+                        job.workerBaseUrl,
+                    )
+                    if not res.get("ok"):
+                        raise RuntimeError(f"Telegram sendVideoNote error: {res.get('description', res)}")
 
-            # 2. Build vinyl disc + overlay images in worker thread
-            prefs = job.preferences
-            label_scale = (
-                prefs.labelScale
-                if prefs.labelScale is not None
-                else (100 if prefs.style == "full_disc" else 38)
-            )
-            disc_path = work_dir / "disc.png"
-            overlay_path = work_dir / "overlay.png"
+                # 6. Clean up status message
+                if job.statusMessageId:
+                    await call_telegram_json(
+                        client,
+                        "deleteMessage",
+                        {"chat_id": job.chatId, "message_id": job.statusMessageId},
+                        job.workerBaseUrl,
+                    )
 
-            await asyncio.to_thread(
-                build_disc_and_overlay,
-                disc_path,
-                overlay_path,
-                label_scale=label_scale,
-                disc_color=prefs.discColor,
-                tonearm=prefs.tonearm,
-                cover_bytes=cover_bytes,
-                photo_kind=job.photoKind,
-            )
-
-            # 3. Determine segments (Trim 60s vs Split into 60s parts)
-            total_dur = await get_audio_duration(audio_path)
-            if total_dur <= 0 and job.audioDurationHintSec:
-                total_dur = float(job.audioDurationHintSec)
-            if total_dur <= 0:
-                total_dur = 15.0
-
-            if prefs.longAudioMode == "split" and total_dur > 60.0:
-                part_count = min(MAX_SPLIT_PARTS, math.ceil(total_dur / 60.0))
-                segments = [
-                    (i * 60.0, min(60.0, total_dur - i * 60.0))
-                    for i in range(part_count)
-                    if total_dur - i * 60.0 >= 0.8
-                ]
-            else:
-                segments = [(0.0, min(60.0, total_dur))]
-
-            # 4. Render and send each Video Note
-            for idx, (start_sec, seg_dur) in enumerate(segments):
-                out_mp4 = work_dir / f"part_{idx + 1}.mp4"
-                await render_video_note_segment(
-                    disc_path,
-                    overlay_path,
-                    audio_path,
-                    out_mp4,
-                    rpm=prefs.rpm,
-                    start_sec=start_sec,
-                    duration_sec=seg_dur,
-                )
-                await call_telegram_json(
-                    client,
-                    "sendChatAction",
-                    {"chat_id": job.chatId, "action": "upload_video_note"},
-                    job.workerBaseUrl,
-                )
-                res = await send_video_note(
-                    client,
-                    job.chatId,
-                    out_mp4,
-                    int(round(seg_dur)),
-                    job.replyToMessageId if idx == 0 else None,
-                    job.workerBaseUrl,
-                )
-                if not res.get("ok"):
-                    raise RuntimeError(f"Telegram sendVideoNote error: {res.get('description', res)}")
-
-            # 5. Clean up status message
-            if job.statusMessageId:
-                await call_telegram_json(
-                    client,
-                    "deleteMessage",
-                    {"chat_id": job.chatId, "message_id": job.statusMessageId},
-                    job.workerBaseUrl,
-                )
-
-            logger.info("Finished render job %s (%d part(s))", job.jobId, len(segments))
+                logger.info("Finished render job %s (%d part(s))", job.jobId, len(segments))
+            finally:
+                stop_heartbeat.set()
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
 
     except Exception as exc:
         logger.exception("Render job %s failed", job.jobId)
@@ -302,7 +345,7 @@ async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "service": "vinyl-note-renderer",
-        "features": ["static_stickers", "label_scale_0_100", "custom_disc_color"],
+        "features": ["static_stickers", "label_scale_0_100", "custom_disc_color", "single_loop_fast_render"],
     }
 
 
