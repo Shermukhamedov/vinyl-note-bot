@@ -345,6 +345,7 @@ async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "service": "vinyl-note-renderer",
+        "version": "1.2.1",
         "features": ["static_stickers", "label_scale_0_100", "custom_disc_color", "single_loop_fast_render"],
     }
 

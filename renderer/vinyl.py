@@ -87,22 +87,26 @@ def build_disc_and_overlay(
         fill=(*rgb, 255),
     )
 
-    # Concentric vinyl grooves (shaded relative to disc luminance)
+    # Concentric vinyl grooves + outer rim drawn on a separate RGBA layer and alpha-composited
+    # (Pillow's ImageDraw overwrites alpha on RGBA images instead of blending!)
+    grooves_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grooves_layer)
     groove_color = (0, 0, 0, 28) if is_light else (255, 255, 255, 24)
     groove_alt = (0, 0, 0, 14) if is_light else (255, 255, 255, 12)
     start_r = int(disc_r * 0.20)
     end_r = int(disc_r * 0.96)
     for idx, r in enumerate(range(start_r, end_r, 9)):
         col = groove_color if idx % 2 == 0 else groove_alt
-        draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=2)
+        gd.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=2)
 
     # Subtle outer rim bevel
     rim_col = (0, 0, 0, 60) if is_light else (255, 255, 255, 48)
-    draw.ellipse(
+    gd.ellipse(
         (cx - disc_r + 3, cy - disc_r + 3, cx + disc_r - 3, cy + disc_r - 3),
         outline=rim_col,
         width=5,
     )
+    disc.alpha_composite(grooves_layer)
 
     # Center label (0% = pure disc, 1-99% = circular label, 100% = full disc cover)
     if scale > 0:
@@ -162,21 +166,27 @@ def build_disc_and_overlay(
         disc.alpha_composite(label_layer, (cx - label_r, cy - label_r))
 
         if scale < 99:
+            ring_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            rd = ImageDraw.Draw(ring_layer)
             border_col = (0, 0, 0, 75) if is_light else (255, 255, 255, 65)
-            draw.ellipse(
+            rd.ellipse(
                 (cx - label_r, cy - label_r, cx + label_r, cy + label_r),
                 outline=border_col,
                 width=3,
             )
+            disc.alpha_composite(ring_layer)
 
-    # Spindle hole
+    # Spindle hole (alpha-composited rim)
     spindle_r = max(10, int(disc_r * 0.05))
-    draw.ellipse(
+    spindle_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    spd = ImageDraw.Draw(spindle_layer)
+    spd.ellipse(
         (cx - spindle_r, cy - spindle_r, cx + spindle_r, cy + spindle_r),
         fill=(11, 13, 18, 255),
         outline=(255, 255, 255, 95),
         width=3,
     )
+    disc.alpha_composite(spindle_layer)
 
     disc_final = disc.convert("RGB").resize((VIDEO_SIZE, VIDEO_SIZE), Image.Resampling.LANCZOS)
     disc_final.save(disc_path, "PNG")
