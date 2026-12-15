@@ -191,16 +191,9 @@ def build_disc_and_overlay(
     disc_final = disc.convert("RGB").resize((VIDEO_SIZE, VIDEO_SIZE), Image.Resampling.LANCZOS)
     disc_final.save(disc_path, "PNG")
 
-    # --- 2. Static overlay layer (vinyl sheen + optional tonearm) ---
+    # --- 2. Static overlay layer (optional tonearm only, no glossy sheen) ---
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
-
-    # Subtle diagonal specular highlight wedges inside the vinyl circle
-    sheen = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sheen)
-    sd.pieslice((cx - disc_r, cy - disc_r, cx + disc_r, cy + disc_r), start=210, end=250, fill=(255, 255, 255, 28))
-    sd.pieslice((cx - disc_r, cy - disc_r, cx + disc_r, cy + disc_r), start=30, end=68, fill=(255, 255, 255, 20))
-    overlay.alpha_composite(sheen)
 
     if tonearm:
         px, py = int(w * 0.84), int(h * 0.16)

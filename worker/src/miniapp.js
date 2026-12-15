@@ -934,21 +934,6 @@ export const MINIAPP_HTML = `<!doctype html>
 
       ctx.restore();
 
-      // Static glossy vinyl sheen overlay
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, discR, 0, Math.PI * 2);
-      ctx.clip();
-      const sheen = ctx.createLinearGradient(0, 0, W, H);
-      sheen.addColorStop(0.0, "rgba(255,255,255,0.16)");
-      sheen.addColorStop(0.28, "rgba(255,255,255,0.02)");
-      sheen.addColorStop(0.5, "rgba(255,255,255,0.0)");
-      sheen.addColorStop(0.75, "rgba(255,255,255,0.09)");
-      sheen.addColorStop(1.0, "rgba(0,0,0,0.22)");
-      ctx.fillStyle = sheen;
-      ctx.fillRect(0, 0, W, H);
-      ctx.restore();
-
       // Static tonearm overlay
       if (state.tonearm) {
         ctx.save();
